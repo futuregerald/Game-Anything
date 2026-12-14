@@ -7,8 +7,14 @@ const LIMITS = {
   alphabetic: { title: 8, sentence: 25 },
   cjk: { title: 14, sentence: 40 },
 };
+const DEEP_SKILL_LIMITS = {
+  alphabetic: { title: 12, sentence: 65 },
+  cjk: { title: 20, sentence: 110 },
+};
 const MAX_TERMS = 3;
+const DEEP_SKILL_MAX_TERMS = 24;
 const MAX_DENSITY = 0.08;
+const DEEP_SKILL_MAX_DENSITY = 0.25;
 const jargon = {
   en: ['attunement', 'chronoshard', 'manaflux', 'resonance', 'seventh seal', 'sigil', 'synergy', 'tide-power', 'transmutation'],
   'zh-CN': ['印契', '密印', '宪章', '时晶', '潮能', '潮压', '符印', '协同效能', '相位共振', '转化系数'],
@@ -62,6 +68,7 @@ export async function copySuite(ctx) {
     unavailable.push('deciding-term replay evidence is incomplete; see the i18n replay prerequisites');
   }
   const locales = {};
+  const deepSkill = ctx.profile === 'deep-skill' || ctx.pkg.manifest.mode === 'deep-skill';
   const dir = ctx.pkg.manifest.i18n?.dir ?? 'game/i18n';
   const glossaries = ctx.pkg.manifest.copy?.terms;
   for (const lang of ctx.pkg.languages.locales) {
@@ -78,13 +85,16 @@ export async function copySuite(ctx) {
       table = Object.fromEntries(observed.acted.readyTitles.map(({ key, text }) => [key, text]));
     }
     const base = language(lang), cjk = cjkLocale(lang);
-    const limits = LIMITS[cjk ? 'cjk' : 'alphabetic'];
+    const limits = (deepSkill ? DEEP_SKILL_LIMITS : LIMITS)[cjk ? 'cjk' : 'alphabetic'];
+    const maxTerms = deepSkill ? DEEP_SKILL_MAX_TERMS : MAX_TERMS;
+    const maxDensity = deepSkill ? DEEP_SKILL_MAX_DENSITY : MAX_DENSITY;
+    const maxReading = base === 'en' ? (deepSkill ? 14 : 9) : (deepSkill ? 0.45 : 0.25);
     const unit = cjk ? 'characters' : 'words';
     const terms = glossaries?.[lang] ?? [];
     const validTerms = Array.isArray(terms) && terms.every(word);
     const declared = new Set(validTerms ? terms.map((term) => clean(term).toLowerCase()) : []);
-    if (!validTerms || declared.size !== terms.length || declared.size > MAX_TERMS) {
-      report(`copy.terms.${lang} must contain at most ${MAX_TERMS} distinct term strings`);
+    if (!validTerms || declared.size !== terms.length || declared.size > maxTerms) {
+      report(`copy.terms.${lang} must contain at most ${maxTerms} distinct term strings`);
     }
     const used = new Map([...(jargon[base === "zh" ? "zh-CN" : base] ?? []), ...declared].map((term) => [term, matcher(term, lang)]));
     for (const key of ['title', 'subtitle']) {
@@ -120,14 +130,14 @@ export async function copySuite(ctx) {
         if (size > limits.sentence) long.push(sentence);
         if (score !== null) {
           maxReadingScore = Math.max(maxReadingScore ?? 0, score);
-          if (score > (base === 'en' ? 9 : 0.25)) dense.push(sentence);
+          if (score > maxReading) dense.push(sentence);
         }
       }
     }
     if (long.length) report(`sentence exceeds ${limits.sentence} ${unit}: "${long[0]}"`);
     if (dense.length) report(`sentence reads above the plain-language limit: "${dense[0]}"`);
     const density = termCount / Math.max(25, totalWords);
-    if (density > MAX_DENSITY) report(`jargon density ${(density * 100).toFixed(1)}% > ${MAX_DENSITY * 100}%`);
+    if (density > maxDensity) report(`jargon density ${(density * 100).toFixed(1)}% > ${maxDensity * 100}%`);
     for (const term of matches.keys()) {
       if (!declared.has(term)) report(`replace jargon "${term}" or declare and introduce it in the world`);
     }

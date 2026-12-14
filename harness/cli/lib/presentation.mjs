@@ -107,9 +107,60 @@ export const canvasTextSkipped = () => ({
   status: 'NOT_APPLICABLE', summary: 'Canvas-only export: the browser cannot inspect text drawn into pixels', details: {},
 });
 
+export const RUNNER_DEFAULT_TIMEOUT_MS = 15000;
+export const RUNNER_MAX_TIMEOUT_MS = 30000;
+const RUNNER_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const LOOPBACK_UPSTREAM = /^http:\/\/(?:127\.0\.0\.1|localhost):([0-9]{1,5})(?:\/[^\s#\\]*)?$/;
+
+export function parseLoopbackUpstream(value) {
+  if (typeof value !== 'string' || value.includes('\\')) return null;
+  const match = LOOPBACK_UPSTREAM.exec(value);
+  if (!match) return null;
+  const port = Number(match[1]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'http:' || url.username || url.password || url.hash) return null;
+    if (url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export function runnerConfigProblems(runners) {
+  if (runners === undefined) return [];
+  if (!runners || typeof runners !== 'object' || Array.isArray(runners) || !Object.keys(runners).length) {
+    return ['ga.json runners must be a nonempty object mapping runner IDs to loopback upstream configs'];
+  }
+  const problems = [];
+  for (const [id, spec] of Object.entries(runners)) {
+    if (!RUNNER_ID.test(id)) {
+      problems.push(`ga.json runners.${id}: runner ID must be a lowercase slug`);
+      continue;
+    }
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+      problems.push(`ga.json runners.${id}: must be an object with an upstream URL`);
+      continue;
+    }
+    for (const key of Object.keys(spec)) {
+      if (key !== 'upstream' && key !== 'timeoutMs') {
+        problems.push(`ga.json runners.${id}.${key}: unexpected field`);
+      }
+    }
+    if (!parseLoopbackUpstream(spec.upstream)) {
+      problems.push(`ga.json runners.${id}.upstream must be a loopback http://127.0.0.1:<port>/... or http://localhost:<port>/... URL`);
+    }
+    if (spec.timeoutMs !== undefined && (!Number.isSafeInteger(spec.timeoutMs) || spec.timeoutMs < 100 || spec.timeoutMs > RUNNER_MAX_TIMEOUT_MS)) {
+      problems.push(`ga.json runners.${id}.timeoutMs must be an integer from 100 to ${RUNNER_MAX_TIMEOUT_MS}`);
+    }
+  }
+  return problems;
+}
+
 export function manifestOptionsProblems(manifest) {
   const problems = [];
-  const { claims, platforms, orientation, presentation } = manifest;
+  const { claims, platforms, orientation, presentation, mode, pedagogy, runners } = manifest;
   if (claims !== undefined && (!claims || typeof claims !== 'object' || Array.isArray(claims) ||
       Object.entries(claims).some(([key, value]) => !['knowledge', 'agents'].includes(key) || typeof value !== 'boolean'))) {
     problems.push('ga.json claims must contain only boolean knowledge and agents keys');
@@ -124,6 +175,31 @@ export function manifestOptionsProblems(manifest) {
   if (presentation !== undefined && !['dom', 'canvas'].includes(presentation)) {
     problems.push('ga.json presentation must be dom or canvas');
   }
+  if (mode !== undefined && !['arcade', 'deep-skill'].includes(mode)) {
+    problems.push('ga.json mode must be arcade or deep-skill');
+  }
+  if (pedagogy !== undefined) {
+    if (!pedagogy || typeof pedagogy !== 'object' || Array.isArray(pedagogy)) {
+      problems.push('ga.json pedagogy must be an object');
+    } else {
+      for (const key of Object.keys(pedagogy)) {
+        if (!['progressiveUnlock', 'witnessCommand', 'maxNewConceptsPerBeat'].includes(key)) {
+          problems.push(`ga.json pedagogy.${key}: unexpected field`);
+        }
+      }
+      if (pedagogy.progressiveUnlock !== undefined && typeof pedagogy.progressiveUnlock !== 'boolean') {
+        problems.push('ga.json pedagogy.progressiveUnlock must be a boolean');
+      }
+      if (pedagogy.witnessCommand !== undefined && (typeof pedagogy.witnessCommand !== 'string' || !pedagogy.witnessCommand.trim())) {
+        problems.push('ga.json pedagogy.witnessCommand must be a nonempty string');
+      }
+      if (pedagogy.maxNewConceptsPerBeat !== undefined &&
+          (!Number.isSafeInteger(pedagogy.maxNewConceptsPerBeat) || pedagogy.maxNewConceptsPerBeat < 1 || pedagogy.maxNewConceptsPerBeat > 5)) {
+        problems.push('ga.json pedagogy.maxNewConceptsPerBeat must be an integer from 1 to 5');
+      }
+    }
+  }
+  problems.push(...runnerConfigProblems(runners));
   const option = (group, key, values) => {
     const config = manifest[group];
     if (config === undefined) return;

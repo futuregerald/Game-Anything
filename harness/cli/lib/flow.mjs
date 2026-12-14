@@ -89,7 +89,14 @@ function evidenceProblems(evidence, label, source) {
   }
   return problems;
 }
+const KNOWLEDGE_RULE = 3; // index of "knowledge in the rules" in RUBRIC
+const PLACE_CAST = 5; // index of "place, cast and screenshot" in RUBRIC
 export const passes = (scores) => total(scores) >= PASS_TOTAL && !scores.includes(0) && scores[DECISIONS] === 2;
+export const passesForMode = (scores, { deepSkill = false } = {}) => deepSkill
+  ? total(scores) >= PASS_TOTAL && !scores.includes(0) && scores[DECISIONS] >= 1 && scores[KNOWLEDGE_RULE] === 2 && scores[PLACE_CAST] >= 1
+  : passes(scores);
+const isDeepSkillProject = (root) => read(root, 'ga.json')?.mode === 'deep-skill' || read(root, FLOW_FILE)?.pedagogyMode === 'deep-skill';
+const DRY_TUTORIAL_PATTERN = /\b(?:static tutorial webpage|dry tutorial|quiz webpage|multiple-choice quiz|documentation page|read-only textbook)\b/iu;
 
 function conceptSourceProblems(root, concept, conceptDigest, contract) {
   const { claim, passage, normal, contrast, consequence, shape, fit } = concept.card?.knowledge ?? {};
@@ -137,12 +144,16 @@ function checkConcept(root) {
     problems.push(`refresh review for this revision: scores must review the current design/concept.md; ${missing
       ? `the prior quote “${missing.slice(0, 60)}” is missing` : 'the recorded concept text digest differs'}; record conceptDigest "${digest}" after review`);
   }
+  const deepSkill = isDeepSkillProject(root);
   const cal = s.calibration ?? {};
   if (!text(cal.design)) problems.push('calibration.design: write the obvious design for this topic in a few lines');
   const calShape = scoreShape(cal.scores, 'calibration');
   problems.push(...calShape);
-  if (!calShape.length && (passes(cal.scores) || cal.scores[DECISIONS] !== 0)) {
-    problems.push('calibration: the obvious design must fail with "real decisions" at 0; if it does not, the scoring is too generous — rescore everything more strictly');
+  if (!calShape.length && (passesForMode(cal.scores, { deepSkill }) || (!deepSkill && cal.scores[DECISIONS] !== 0) ||
+      (deepSkill && cal.scores[DECISIONS] !== 0 && cal.scores[PLACE_CAST] !== 0))) {
+    problems.push(deepSkill
+      ? 'calibration: the obvious design (e.g. a dry tutorial webpage) must fail with "real decisions" or "place, cast and screenshot" at 0; if it does not, the scoring is too generous — rescore everything more strictly'
+      : 'calibration: the obvious design must fail with "real decisions" at 0; if it does not, the scoring is too generous — rescore everything more strictly');
   }
   const concepts = Array.isArray(s.concepts) ? s.concepts : [];
   const requiresPassage = sourceCards(root);
@@ -160,19 +171,31 @@ function checkConcept(root) {
     } else {
       problems.push(...evidenceProblems(c.evidence, label, conceptText));
       const decision = c.evidence[DECISIONS];
-      if (c.scores?.[DECISIONS] === 2 &&
+      if (!deepSkill && c.scores?.[DECISIONS] === 2 &&
           /\b(?:every|all) other (?:button|move|action)s? (?:is|are) disabled\b|(?:其余|其他)(?:按键|按钮|操作|动作)(?:都|均)(?:被禁用|不可用)/iu.test(decision)) {
         problems.push(`${label}: the decision quote describes a forced move; cite the actual competing choices and their consequences or revise the score`);
       }
     }
-    if (!scoreShape(c?.scores, label).length && passes(c.scores)) {
+    if (!scoreShape(c?.scores, label).length && passesForMode(c.scores, { deepSkill })) {
       const { options, why, payoff } = c.choiceRationale ?? {};
-      if (!Array.isArray(options) || options.length !== 2 || !text(why) || !substantiveQuote(why) || !text(payoff) ||
-          !options.every((option) => text(option?.move) && text(option?.consequence)) ||
-          flat(options[0].move) === flat(options[1].move) ||
-          flat(options[0].consequence) === flat(options[1].consequence) ||
-          ![...options.flatMap(({ move, consequence }) => [move, consequence]), payoff]
-            .every((phrase) => substantiveQuote(phrase) && flat(conceptText).includes(flat(phrase)))) {
+      const validChoice = Array.isArray(options) && options.length === 2 && text(why) && substantiveQuote(why) && text(payoff) &&
+        options.every((option) => text(option?.move) && text(option?.consequence)) &&
+        flat(options[0].move) !== flat(options[1].move) &&
+        flat(options[0].consequence) !== flat(options[1].consequence) &&
+        [...options.flatMap(({ move, consequence }) => [move, consequence]), payoff]
+          .every((phrase) => substantiveQuote(phrase) && flat(conceptText).includes(flat(phrase)));
+      if (deepSkill) {
+        const worldText = [c.card?.firstScreenshot, c.card?.best10s, c.evidence?.[PLACE_CAST]].filter(text).join(' ');
+        if (DRY_TUTORIAL_PATTERN.test(worldText) || !substantiveQuote(c.card?.best10s ?? '')) {
+          problems.push(`${label}: deep-skill concepts must produce real in-world toy consequences on an animated stage (no dry tutorial webpages)`);
+        }
+        const { toy, worldReaction, extremeReaction } = c.toyConsequence ?? {};
+        const validToy = text(toy) && text(worldReaction) && text(extremeReaction) &&
+          [worldReaction, extremeReaction].every((phrase) => substantiveQuote(phrase) && flat(conceptText).includes(flat(phrase)));
+        if (!validChoice && !validToy) {
+          problems.push(`${label}: deep-skill concepts need either choiceRationale or toyConsequence {toy, worldReaction, extremeReaction} quoted from design/concept.md`);
+        }
+      } else if (!validChoice) {
         problems.push(`${label}: choiceRationale needs two reachable moves, a distinct observable consequence for each and a payoff quoted from design/concept.md, plus why a player would choose either line`);
       }
       if (requiresPassage) problems.push(...conceptSourceProblems(root, c, digest, contract).map((problem) => `${label}: ${problem}`));
@@ -194,9 +217,11 @@ function checkConcept(root) {
       }
     }
   }
-  const passing = concepts.filter((c) => !scoreShape(c?.scores, '').length && passes(c.scores));
+  const passing = concepts.filter((c) => !scoreShape(c?.scores, '').length && passesForMode(c.scores, { deepSkill }));
   if (concepts.length && passing.length < 2) {
-    problems.push(`${passing.length ? 'only one concept passes' : 'no concept passes'} (at least ${PASS_TOTAL}/16, no zero, "real decisions" at 2): the person chooses between at least two, so revise the weakest dimension or find a new concept`);
+    problems.push(deepSkill
+      ? `${passing.length ? 'only one concept passes' : 'no concept passes'} (at least ${PASS_TOTAL}/16, no zero, "knowledge in the rules" at 2, real in-world toy consequences): revise the weakest dimension or find a new concept`
+      : `${passing.length ? 'only one concept passes' : 'no concept passes'} (at least ${PASS_TOTAL}/16, no zero, "real decisions" at 2): the person chooses between at least two, so revise the weakest dimension or find a new concept`);
   }
   if (!passing.some((c) => c.id === s.recommended)) problems.push('recommended must name a passing concept');
   return problems;
@@ -519,7 +544,12 @@ function sliceBuildProblems(root, round) {
     problems.push('slice: shots must be unchanged frames from a ga shots run of the current build and runtime');
   }
   if (problems.length) return problems;
-  if (!passes(s.scores)) problems.push(`the build scores ${total(s.scores)}/16: it must reach ${PASS_TOTAL}, no zero, "real decisions" at 2`);
+  const deepSkill = manifest?.mode === 'deep-skill' || read(root, FLOW_FILE)?.pedagogyMode === 'deep-skill';
+  if (!passesForMode(s.scores, { deepSkill })) {
+    problems.push(deepSkill
+      ? `the build scores ${total(s.scores)}/16: it must reach ${PASS_TOTAL}, no zero, "knowledge in the rules" at 2, and real in-world toy consequences`
+      : `the build scores ${total(s.scores)}/16: it must reach ${PASS_TOTAL}, no zero, "real decisions" at 2`);
+  }
   const scores = read(root, 'design/concept-scores.json');
   const pick = read(root, 'design/concept-pick.json');
   const chosen = (scores?.concepts ?? []).find((c) => c.id === pick?.concept);

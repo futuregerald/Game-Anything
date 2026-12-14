@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 
 const runtimeFields = ['id', 'version', 'title', 'titleZh', 'entry', 'engine', 'presentation',
-  'platforms', 'orientation', 'viewport', 'i18n', 'env'];
+  'mode', 'platforms', 'orientation', 'viewport', 'i18n', 'env'];
 
 export const previewRuntime = (manifest) => Object.fromEntries(
   runtimeFields.filter((key) => Object.hasOwn(manifest, key)).map((key) => [key, manifest[key]]));

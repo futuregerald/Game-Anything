@@ -267,7 +267,7 @@ async function runSuites(pkg, names, options) {
     progress, policyConcurrency: options.policyConcurrency,
     milestone: options.milestone, firstlookProvider: options.firstlookProvider,
     fullVerification: options.fullVerification, audioRequested: options.audioRequested,
-    portfolio: options.portfolio, trustedPackage: options.trustedPackage,
+    portfolio: options.portfolio, profile: options.profile, trustedPackage: options.trustedPackage,
     standaloneRoot: options.standaloneRoot, experienceProfile: options.experienceProfile,
     guided: existsSync(pkg.path('production', 'flow.json')) };
   const staticSuites = new Set(['production', 'blind', 'mastery', 'coverage', 'audio', 'experience']);
@@ -286,7 +286,7 @@ async function runSuites(pkg, names, options) {
       const start = performance.now();
       reportProgress(`${n} started (suite timeout ${suiteTimeoutMs()} ms)`);
       try {
-        const applicability = suiteApplicability(pkg.manifest, n, { portfolio: ctx.portfolio, root: pkg.root });
+        const applicability = suiteApplicability(pkg.manifest, n, { portfolio: ctx.portfolio, profile: ctx.profile, root: pkg.root });
         if (applicability) suites[n] = applicability;
         else {
           let browserUnavailable;
@@ -411,8 +411,8 @@ async function main() {
     console.log(pkg.path('game', 'style-pack', 'pack.json'));
     return 0;
   }
-  if (args.profile && cmd !== 'team' && (cmd !== 'verify' || args.profile !== 'portfolio')) {
-    throw new UsageError('--profile portfolio is available for ga verify');
+  if (args.profile && cmd !== 'team' && (cmd !== 'verify' || !['portfolio', 'deep-skill'].includes(args.profile))) {
+    throw new UsageError('--profile portfolio or --profile deep-skill is available for ga verify');
   }
 
   if (cmd === 'playtest-summary') {
@@ -1303,6 +1303,7 @@ async function main() {
 
   const selected = args.only?.split(',');
   const portfolio = args.profile === 'portfolio';
+  const deepSkill = args.profile === 'deep-skill' || pkg.manifest.mode === 'deep-skill';
   const level = args.level ?? 'reviewed';
   const standaloneRoot = args['standalone-root'] && path.resolve(args['standalone-root']);
   if (standaloneRoot && !portfolio) throw new UsageError('--standalone-root requires --profile portfolio');
@@ -1347,7 +1348,7 @@ async function main() {
     shotsDir: partial ? pkg.path('qa', 'subsets', partialLabel, 'shots') : pkg.path('qa', 'shots'),
     pathShots: full || !!args['path-shots'], policyConcurrency: concurrency, milestone: args.milestone,
     quiet: full && !args.details,
-    firstlookProvider: args['firstlook-provider'], fullVerification: full, portfolio,
+    firstlookProvider: args['firstlook-provider'], fullVerification: full, portfolio, profile: args.profile,
     audioRequested: selected?.includes('audio'), experienceProfile,
     trustedPackage: args['trusted-package'] === true, standaloneRoot,
   });
@@ -1374,7 +1375,7 @@ async function main() {
     scope: full ? 'full' : partial ? 'subset' : undefined, status: overall(suites), suites, digest, evidenceDigest };
   let nextActions;
   if (cmd === 'verify') {
-    results.profile = portfolio ? 'portfolio' : 'default';
+    results.profile = portfolio ? 'portfolio' : deepSkill ? 'deep-skill' : 'default';
     const currentFiles = new Map();
     const currentEvidenceFiles = new Map();
     const currentPlayableFiles = new Map();
@@ -1434,6 +1435,7 @@ async function main() {
 
     const base = ['verify', quoteWord(pkg.root)];
     if (portfolio) base.push('--profile', 'portfolio', '--level', level);
+    else if (args.profile === 'deep-skill') base.push('--profile', 'deep-skill');
     if (standaloneRoot) base.push('--standalone-root', quoteWord(standaloneRoot));
     if (detached) base.push('--evidence-dir', quoteWord(pkg.evidenceRoot));
     if (args['trusted-package']) base.push('--trusted-package');

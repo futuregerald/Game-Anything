@@ -114,8 +114,8 @@ export async function freezePlayable({ root, scope, manifest, buildDigest }, sna
   await writeFile(path.join(snapshot, 'ga.json'), JSON.stringify(previewRuntime(manifest)));
 }
 
-export function serveScopedPreview(snapshot, { scope, reviewDir, source } = {}) {
-  const listen = (port) => serve(snapshot, { port, scope, publicFiles: ['ga.json'], responseHeaders: playHeaders,
+export function serveScopedPreview(snapshot, { scope, reviewDir, source, runners } = {}) {
+  const listen = (port) => serve(snapshot, { port, scope, publicFiles: ['ga.json'], responseHeaders: playHeaders, runners,
     review: reviewDir && { segment: reviewSegment, root: reviewDir, headers: reviewHeaders } });
   return source ? bindPreviewOrigin(source, listen) : listen(0);
 }
@@ -191,7 +191,7 @@ export async function openPlayablePreview(root, { source, buildDigest, runtimeDi
     const locale = shippedLocale(languages, lang ?? languages.default);
     if (lang && !locale) throw new UsageError(`preview locale ${lang} is not shipped`);
     const playPath = gameEntryURL('', build.entry, { lang: lang && locale });
-    server = await serveScopedPreview(snapshot, { scope, source });
+    server = await serveScopedPreview(snapshot, { scope, source, runners: manifest.runners });
     forwarding = await previewRoute(server, { stage, device: device ?? gamePlatforms(manifest)[0],
       revision: build.digest, playPath });
     if (forwarding.route.kind === 'private') {
