@@ -1,0 +1,58 @@
+{
+  "id": "code-workshop",
+  "family": {
+    "en": "Code workshop",
+    "zh-CN": "代码工坊"
+  },
+  "mode": "deep-skill",
+  "defaultTheme": "default",
+  "looks": [
+    "ink-and-paper",
+    "flat-vector",
+    "bold-comic"
+  ],
+  "themes": [
+    {
+      "id": "default",
+      "title": {
+        "en": "Clockwork Bench",
+        "zh-CN": "发条工坊"
+      },
+      "stylePack": "ink-and-paper"
+    },
+    {
+      "id": "signal-lab",
+      "title": {
+        "en": "Signal Bench",
+        "zh-CN": "信号实验台"
+      },
+      "stylePack": "flat-vector"
+    }
+  ],
+  "workshop": {
+    "stageViewportMinPct": 54,
+    "codeTrayPct": [46, 58],
+    "progressiveUnlock": true,
+    "beatMinutes": [10, 15],
+    "extremeValueComedy": true,
+    "runnerRoute": "/_ga-runner/compiler"
+  },
+  "readme": [
+    "Code workshop (`code-workshop`)",
+    "**Ink & Paper.** Illustrated animated stage (>=54% viewport) reacting to real compiler telemetry alongside an expandable code tray (46%–58%).",
+    "Progressive toy unlocks, 10–15 minute beats, and extreme-value comedy reactions across Signal Bench (`flat-vector`) and Bold Comic."
+  ],
+  "perf": null,
+  "materializer": {
+    "module": "./materialize.mjs",
+    "export": "codeWorkshopFiles",
+    "args": [
+      "family",
+      "name",
+      "root",
+      "options",
+      "styleFiles",
+      "dependencies"
+    ]
+  }
+}

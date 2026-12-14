@@ -39,6 +39,12 @@ export const PORTFOLIO_SUITES = Object.freeze(['production']);
 
 const CLAIMS_BY_SUITE = { groundTruth: 'knowledge', determinism: 'agents', env: 'agents', mastery: 'agents' };
 const CANVAS_DOM_SUITES = new Set(['copy', 'readability', 'notext', 'ux', 'feel']);
+export const DEEP_SKILL_EXEMPT_SUITES = Object.freeze([
+  'outcome', 'difficulty', 'dominance', 'groundTruth', 'env', 'mastery', 'notext',
+]);
+const DEEP_SKILL_EXEMPT_SET = new Set(DEEP_SKILL_EXEMPT_SUITES);
+export const DEEP_SKILL_SKIP_REASON =
+  'deep-skill mode uses real compiler/test witness verification instead of random-agent mortality rollouts';
 
 function claimResult(manifest, suite, portfolio = false) {
   const claim = suite === 'coverage' ? manifest.claims?.agents === false ? 'agents'
@@ -50,10 +56,14 @@ function claimResult(manifest, suite, portfolio = false) {
     details: { claim } };
 }
 
-export function suiteApplicability(manifest, suite, { portfolio = false, root } = {}) {
+export function suiteApplicability(manifest, suite, { portfolio = false, profile, root } = {}) {
+  const skip = (summary) => ({ status: 'NOT_APPLICABLE', summary, details: {} });
+  const deepSkill = profile === 'deep-skill' || manifest?.mode === 'deep-skill';
+  if (!portfolio && deepSkill && DEEP_SKILL_EXEMPT_SET.has(suite)) {
+    return skip(DEEP_SKILL_SKIP_REASON);
+  }
   const claim = claimResult(manifest, suite, portfolio);
   if (claim) return claim;
-  const skip = (summary) => ({ status: 'NOT_APPLICABLE', summary, details: {} });
   if (suite === 'production') {
     if (!portfolio) return skip('Production artifact checks require --profile portfolio');
     if (!productionContract(manifest, root)) return skip('Package declares no ga-production workflow or milestone contract');

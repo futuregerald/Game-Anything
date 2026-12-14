@@ -272,9 +272,33 @@ CLI session. Use the builder identity via `--builder <id>` for requirement and a
 fresh session in the same host, then import it with `ga session <kind> <game> --finish <session.json>`.
 [Host guide](../integrations/HOSTS.md)
 
+## Deep-skill mode and loopback runners
+
+Set `"mode": "deep-skill"` in `ga.json` or run `ga verify <dir> --profile deep-skill` for
+progressive programming and workshop games verified by real compiler or test witnesses instead
+of arcade random-agent mortality rollouts.
+
+- **Optional manifest fields:** `mode` (`"arcade"` | `"deep-skill"`), `pedagogy`
+  (`progressiveUnlock`, `witnessCommand`, `maxNewConceptsPerBeat`), and `runners`
+  (`Record<id, { upstream, timeoutMs? }>`).
+- **Verification profile:** Keeps all visual, craft, feel, accessibility, and localization suites
+  (`launch`, `render`, `input`, `controls`, `restart`, `art`, `anim`, `feel`, `world`, `life`,
+  `a11y`, `readability`, `i18n`, `assets`, `audio`, `copy`), relaxes `copy` term/density/sentence
+  caps for beginner explanations, and marks arcade rollout suites (`outcome`, `difficulty`,
+  `dominance`, `groundTruth`, `env`, `mastery`, `notext`) `NOT_APPLICABLE`.
+- **Loopback runner proxy (`POST /_ga-runner/<id>`):** When `ga.json.runners` declares `<id>`,
+  `ga serve` (including frozen scoped previews) proxies JSON requests to strictly loopback HTTP
+  upstreams (`http://127.0.0.1:<port>/...` or `http://localhost:<port>/...`) while preserving
+  `connect-src 'self'` CSP, enforcing `Content-Type: application/json`, blocking
+  `Sec-Fetch-Site: cross-site`, capping bodies at `128 KiB`, and enforcing `timeoutMs`
+  (default `15000`, max `30000`). Packages without `runners` keep `405 Method Not Allowed`.
+- **Template and skill:** Use the [`code-workshop`](../modes/guided/templates/code-workshop/template.json)
+  template and [ga-deep-skill](../modes/guided/skills/ga-deep-skill/SKILL.md).
+
 ## Skills for specific work
 
 - [Game design](../modes/guided/skills/ga-game-design/SKILL.md) chooses the activity and original loop.
+- [Deep-skill workshop](../modes/guided/skills/ga-deep-skill/SKILL.md) designs progressive toy-box workshops backed by real compiler/test witnesses.
 - [Domain sourcing](../modes/guided/skills/ga-domain/SKILL.md) ties rules and their limits to the decisions they change.
 - [Build](../modes/guided/skills/ga-build/SKILL.md) and [environment](../modes/guided/skills/ga-environment/SKILL.md) define the browser and headless interfaces.
 - [Production](../modes/guided/skills/ga-production/SKILL.md) keeps playable milestones easy to resume.

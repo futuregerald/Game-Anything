@@ -59,6 +59,61 @@
       "enum": ["dom", "canvas"], "default": "dom",
       "description": "Canvas-only web exports use canvas and require live input witnesses. DOM copy and readability checks do not apply."
     },
+    "mode": {
+      "enum": ["arcade", "deep-skill"],
+      "default": "arcade",
+      "description": "Verification and pedagogy mode. Use deep-skill for progressive workshop/programming games verified by real compiler or test witnesses instead of random-agent mortality rollouts."
+    },
+    "pedagogy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional pedagogy contract for deep-skill games.",
+      "properties": {
+        "progressiveUnlock": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether workshop tools and mechanics unlock progressively across beats."
+        },
+        "witnessCommand": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "Real compiler or test command used to witness domain mastery."
+        },
+        "maxNewConceptsPerBeat": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "default": 2,
+          "description": "Maximum number of new domain concepts introduced in a single beat."
+        }
+      }
+    },
+    "runners": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "Opt-in loopback-only runner proxies exposed at POST /_ga-runner/<id> by ga serve.",
+      "propertyNames": { "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["upstream"],
+        "additionalProperties": false,
+        "properties": {
+          "upstream": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^http://(?:127\\.0\\.0\\.1|localhost):[0-9]{1,5}(?:/[^\\s]*)?$",
+            "description": "Loopback HTTP upstream URL (127.0.0.1 or localhost with an explicit port)."
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 30000,
+            "default": 15000,
+            "description": "Upstream proxy timeout in milliseconds (default 15000, max 30000)."
+          }
+        }
+      }
+    },
     "workflow": {
       "type": "string",
       "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",

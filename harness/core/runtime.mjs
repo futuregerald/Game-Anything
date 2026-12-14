@@ -4,7 +4,7 @@ import { lstat, open, realpath } from 'node:fs/promises';
 import { constants, existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { captureViewport, localeConfig, manifestOptionsProblems } from '../cli/lib/presentation.mjs';
+import { captureViewport, localeConfig, manifestOptionsProblems, parseLoopbackUpstream, RUNNER_DEFAULT_TIMEOUT_MS, RUNNER_MAX_TIMEOUT_MS, runnerConfigProblems } from '../cli/lib/presentation.mjs';
 import { externalEvidenceDirectory, isPackageBodyPath } from '../cli/lib/package-layout.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -164,12 +164,129 @@ function webExportEncodings(accept = '') {
     .sort(([a], [b]) => qualityOf(b) - qualityOf(a));
 }
 
-export async function serve(root, { scope, publicFiles = [], responseHeaders = {}, review, port: requestedPort = 0 } = {}) {
+const RUNNER_PATH = /^\/_ga-runner\/([a-z0-9]+(?:-[a-z0-9]+)*)$/;
+const RUNNER_MAX_BODY_BYTES = 128 * 1024;
+const RUNNER_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+function buildRunnerMap(runners) {
+  if (runners === undefined) return new Map();
+  const problems = runnerConfigProblems(runners);
+  if (problems.length) throw new UsageError(problems.join('; '));
+  return new Map(Object.entries(runners).map(([id, spec]) => [
+    id,
+    {
+      upstream: parseLoopbackUpstream(spec.upstream),
+      timeoutMs: Math.min(RUNNER_MAX_TIMEOUT_MS, spec.timeoutMs ?? RUNNER_DEFAULT_TIMEOUT_MS),
+    },
+  ]));
+}
+
+async function resolveServeRunners(root, explicitRunners) {
+  if (explicitRunners !== undefined) return buildRunnerMap(explicitRunners);
+  let raw;
+  try {
+    raw = await openPackageFile(root, ['ga.json']);
+  } catch {
+    return new Map();
+  }
+  try {
+    const manifest = JSON.parse(await raw.handle.readFile('utf8'));
+    return buildRunnerMap(manifest?.runners);
+  } catch (error) {
+    if (error instanceof UsageError) throw error;
+    return new Map();
+  } finally {
+    await raw.handle.close();
+  }
+}
+
+function sendJson(res, status, payload, headers = {}) {
+  const body = Buffer.from(JSON.stringify(payload));
+  res.writeHead(status, {
+    ...headers,
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': body.length,
+    'x-content-type-options': 'nosniff',
+  });
+  res.end(body);
+}
+
+async function readBoundedBody(req, maxBytes) {
+  const declared = req.headers['content-length'];
+  if (declared !== undefined && Number(declared) > maxBytes) {
+    return { tooLarge: true };
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > maxBytes) return { tooLarge: true };
+    chunks.push(chunk);
+  }
+  return { tooLarge: false, body: Buffer.concat(chunks) };
+}
+
+async function proxyRunnerRequest(req, res, runner, responseHeaders) {
+  if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') {
+    return sendJson(res, 403, { error: 'cross-site runner request rejected' }, responseHeaders);
+  }
+  const mediaType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (mediaType !== 'application/json') {
+    return sendJson(res, 415, { error: 'runner requests require Content-Type: application/json' }, responseHeaders);
+  }
+  const { tooLarge, body } = await readBoundedBody(req, RUNNER_MAX_BODY_BYTES);
+  if (tooLarge) {
+    return sendJson(res, 413, { error: 'runner request body exceeds 128 KiB limit' }, responseHeaders);
+  }
+  try {
+    const upstream = await fetch(runner.upstream, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body,
+      redirect: 'error',
+      signal: AbortSignal.timeout(runner.timeoutMs),
+    });
+    const bytes = Buffer.from(await upstream.arrayBuffer());
+    if (bytes.length > RUNNER_MAX_RESPONSE_BYTES) {
+      return sendJson(res, 502, { error: 'runner upstream response too large' }, responseHeaders);
+    }
+    res.writeHead(upstream.status, {
+      ...responseHeaders,
+      'content-type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+      'content-length': bytes.length,
+      'x-content-type-options': 'nosniff',
+    });
+    res.end(bytes);
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      return sendJson(res, 504, { error: 'runner upstream timed out' }, responseHeaders);
+    }
+    return sendJson(res, 502, { error: 'runner upstream unavailable' }, responseHeaders);
+  }
+}
+
+export async function serve(root, { scope, publicFiles = [], responseHeaders = {}, review, port: requestedPort = 0, runners } = {}) {
   root = await realpath(root);
   const reviewRoot = review && await realpath(review.root);
+  const runnerMap = await resolveServeRunners(root, runners);
   const server = createServer(async (req, res) => {
     if (req.headers.host !== `127.0.0.1:${req.socket.localPort}`) {
       res.writeHead(400).end();
+      return;
+    }
+    if (req.method === 'POST' && runnerMap.size > 0) {
+      const target = req.url.split('?')[0];
+      if (!target.startsWith('/_ga-runner/')) {
+        res.writeHead(405, { allow: 'GET, HEAD' }).end();
+        return;
+      }
+      const match = RUNNER_PATH.exec(target);
+      const runner = match && runnerMap.get(match[1]);
+      if (!runner) {
+        sendJson(res, 404, { error: 'unknown runner' }, responseHeaders);
+        return;
+      }
+      await proxyRunnerRequest(req, res, runner, responseHeaders);
       return;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
